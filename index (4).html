@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Circuit Racer 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; touch-action: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #090d16; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #fff; }
+    #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+    /* HUD */
+    #hud { position: fixed; top: 15px; left: 15px; right: 15px; display: flex; justify-content: space-between; align-items: center; z-index: 10; pointer-events: none; }
+    .hud-group { display: flex; gap: 10px; pointer-events: auto; }
+    .badge { background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255,255,255,0.2); padding: 8px 14px; border-radius: 10px; backdrop-filter: blur(6px); font-weight: bold; font-size: 14px; }
+    .btn-top { background: #ef4444; color: white; border: none; padding: 8px 16px; border-radius: 10px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 12px rgba(239,68,68,0.4); }
+    .btn-top:active { transform: scale(0.95); }
+
+    /* Controls */
+    #controls { position: fixed; bottom: 25px; left: 20px; right: 20px; display: flex; justify-content: space-between; align-items: flex-end; z-index: 20; pointer-events: none; }
+    .ctrl-cluster { display: flex; gap: 15px; pointer-events: auto; }
+    .ctrl-btn {
+      width: 72px; height: 72px; border-radius: 18px;
+      background: rgba(30, 41, 59, 0.75); border: 2px solid rgba(255, 255, 255, 0.25);
+      color: white; font-size: 16px; font-weight: 800;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      backdrop-filter: blur(8px); box-shadow: 0 6px 15px rgba(0,0,0,0.4);
+      transition: transform 0.08s, background 0.08s;
+    }
+    .ctrl-btn.pressed, .ctrl-btn:active { transform: scale(0.92); background: rgba(59, 130, 246, 0.85); border-color: #60a5fa; }
+    .btn-gas { background: rgba(16, 185, 129, 0.75); border-color: #34d399; height: 85px; }
+    .btn-gas.pressed { background: rgba(16, 185, 129, 0.95); }
+    .btn-brake { background: rgba(239, 68, 68, 0.75); border-color: #f87171; }
+    .btn-brake.pressed { background: rgba(239, 68, 68, 0.95); }
+
+    /* Start Overlay */
+    #start-screen {
+      position: fixed; inset: 0; background: rgba(9, 13, 22, 0.88);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      z-index: 50; backdrop-filter: blur(10px); text-align: center; padding: 20px;
+    }
+    #start-screen h1 { font-size: 36px; color: #f59e0b; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 10px; }
+    #start-screen p { color: #cbd5e1; margin-bottom: 25px; font-size: 15px; }
+    #play-btn {
+      background: linear-gradient(135deg, #f59e0b, #ea580c); border: none; color: white;
+      padding: 16px 42px; font-size: 20px; font-weight: 800; border-radius: 50px;
+      cursor: pointer; box-shadow: 0 8px 25px rgba(245, 158, 11, 0.4);
+    }
+  </style>
+  <!-- Three.js CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Top HUD -->
+  <div id="hud">
+    <div class="hud-group">
+      <button class="btn-top" id="reset-btn">↻ Reset Car</button>
+      <div class="badge" id="lap-display">LAP: 1</div>
+    </div>
+    <div class="hud-group">
+      <div class="badge" id="speed-display">0 KM/H</div>
+    </div>
+  </div>
+
+  <!-- On-Screen Touch Controls -->
+  <div id="controls">
+    <div class="ctrl-cluster">
+      <button class="ctrl-btn" id="btn-left">◀<span style="font-size:11px">LEFT</span></button>
+      <button class="ctrl-btn" id="btn-right">▶<span style="font-size:11px">RIGHT</span></button>
+    </div>
+    <div class="ctrl-cluster">
+      <button class="ctrl-btn btn-brake" id="btn-brake">■<span style="font-size:11px">BRAKE</span></button>
+      <button class="ctrl-btn btn-gas" id="btn-gas">▲<span style="font-size:11px">GAS</span></button>
+    </div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen">
+    <h1>Circuit Racer 3D</h1>
+    <p>Drive on the asphalt track! Use GAS to accelerate and LEFT/RIGHT to steer.</p>
+    <button id="play-btn">START RACE</button>
+  </div>
+
+  <script>
+    // --- 1. SCENE & RENDERER SETUP ---
+    const canvas = document.getElementById('game-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x38bdf8); // Sky Blue
+    scene.fog = new THREE.Fog(0x38bdf8, 60, 220);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 300);
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+    dirLight.position.set(50, 100, 50);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+
+    // --- 2. GROUND & 3D CIRCUIT TRACK ---
+    const groundGeo = new THREE.PlaneGeometry(800, 800);
+    const groundMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const trackPoints = [
+      new THREE.Vector3(0, 0.05, 0),
+      new THREE.Vector3(0, 0.05, -80),
+      new THREE.Vector3(30, 0.05, -130),
+      new THREE.Vector3(90, 0.05, -130),
+      new THREE.Vector3(130, 0.05, -80),
+      new THREE.Vector3(130, 0.05, 20),
+      new THREE.Vector3(90, 0.05, 70),
+      new THREE.Vector3(30, 0.05, 70),
+      new THREE.Vector3(0, 0.05, 40)
+    ];
+    const trackCurve = new THREE.CatmullRomCurve3(trackPoints, true);
+
+    const roadWidth = 16;
+    const segments = 200;
+    const roadGeo = new THREE.BufferGeometry();
+    const vertices = [];
+    const uvs = [];
+
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const pt = trackCurve.getPointAt(t);
+      const tangent = trackCurve.getTangentAt(t).normalize();
+      const normal = new THREE.Vector3(-tangent.z, 0, tangent.x);
+
+      const left = pt.clone().addScaledVector(normal, roadWidth / 2);
+      const right = pt.clone().addScaledVector(normal, -roadWidth / 2);
+
+      vertices.push(left.x, left.y, left.z);
+      vertices.push(right.x, right.y, right.z);
+
+      uvs.push(0, t * 20);
+      uvs.push(1, t * 20);
+    }
+
+    const indices = [];
+    for (let i = 0; i < segments; i++) {
+      const a = i * 2;
+      const b = i * 2 + 1;
+      const c = (i + 1) * 2;
+      const d = (i + 1) * 2 + 1;
+      indices.push(a, b, c);
+      indices.push(b, d, c);
+    }
+
+    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    roadGeo.setIndex(indices);
+    roadGeo.computeVertexNormals();
+
+    const roadCanvas = document.createElement('canvas');
+    roadCanvas.width = 256;
+    roadCanvas.height = 256;
+    const ctx = roadCanvas.getContext('2d');
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(0, 0, 16, 128);
+    ctx.fillRect(240, 0, 16, 128);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 128, 16, 128);
+    ctx.fillRect(240, 128, 16, 128);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(124, 30, 8, 80);
+
+    const roadTex = new THREE.CanvasTexture(roadCanvas);
+    roadTex.wrapS = THREE.RepeatWrapping;
+    roadTex.wrapT = THREE.RepeatWrapping;
+
+    const roadMat = new THREE.MeshLambertMaterial({ map: roadTex });
+    const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+    roadMesh.receiveShadow = true;
+    scene.add(roadMesh);
+
+    const startLineGeo = new THREE.PlaneGeometry(roadWidth, 3);
+    const startLineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const startLine = new THREE.Mesh(startLineGeo, startLineMat);
+    startLine.rotation.x = -Math.PI / 2;
+    startLine.position.set(0, 0.08, 0);
+    scene.add(startLine);
+
+    // --- 3. 3D ENVIRONMENT ---
+    const buildingColors = [0x64748b, 0x475569, 0x94a3b8, 0x3b82f6, 0x8b5cf6];
+    for (let i = 0; i < 45; i++) {
+      const bx = (Math.random() - 0.5) * 320 + 60;
+      const bz = (Math.random() - 0.5) * 320 - 30;
+      if (bx > -25 && bx < 155 && bz > -155 && bz < 95) continue;
+
+      const h = 12 + Math.random() * 28;
+      const bGeo = new THREE.BoxGeometry(10 + Math.random() * 8, h, 10 + Math.random() * 8);
+      const bMat = new THREE.MeshLambertMaterial({ color: buildingColors[i % buildingColors.length] });
+      const building = new THREE.Mesh(bGeo, bMat);
+      building.position.set(bx, h / 2, bz);
+      scene.add(building);
+    }
+
+    // --- 4. 3D PLAYER CAR ---
+    const carGroup = new THREE.Group();
+
+    const bodyGeo = new THREE.BoxGeometry(2.2, 0.8, 4.4);
+    const bodyMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+    const carBody = new THREE.Mesh(bodyGeo, bodyMat);
+    carBody.position.y = 0.7;
+    carBody.castShadow = true;
+    carGroup.add(carBody);
+
+    const cabinGeo = new THREE.BoxGeometry(1.7, 0.65, 2.2);
+    const cabinMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const carCabin = new THREE.Mesh(cabinGeo, cabinMat);
+    carCabin.position.set(0, 1.35, -0.2);
+    carGroup.add(carCabin);
+
+    const spoilerGeo = new THREE.BoxGeometry(2.2, 0.15, 0.5);
+    const spoiler = new THREE.Mesh(spoilerGeo, cabinMat);
+    spoiler.position.set(0, 1.25, 1.9);
+    carGroup.add(spoiler);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.4, 16);
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+    const wheelPositions = [
+      [-1.15, 0.45, 1.3], [1.15, 0.45, 1.3],
+      [-1.15, 0.45, -1.3], [1.15, 0.45, -1.3]
+    ];
+    wheelPositions.forEach(pos => {
+      const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(...pos);
+      carGroup.add(wheel);
+    });
+
+    scene.add(carGroup);
+
+    // --- 5. CAR PHYSICS & RESET LOGIC ---
+    let speed = 0;
+    let angle = 0;
+    const maxSpeed = 1.6;
+    const accel = 0.035;
+    const friction = 0.97;
+    const turnSpeed = 0.042;
+    let lap = 1;
+    let passedHalfway = false;
+
+    function resetCar() {
+      carGroup.position.set(0, 0, 0);
+      angle = 0;
+      speed = 0;
+      carGroup.rotation.y = angle;
+    }
+
+    resetCar();
+
+    // --- 6. CONTROLS ---
+    const keys = { left: false, right: false, gas: false, brake: false };
+
+    function bindButton(id, keyName) {
+      const btn = document.getElementById(id);
+      const press = (e) => { e.preventDefault(); keys[keyName] = true; btn.classList.add('pressed'); };
+      const release = (e) => { e.preventDefault(); keys[keyName] = false; btn.classList.remove('pressed'); };
+
+      btn.addEventListener('touchstart', press, { passive: false });
+      btn.addEventListener('touchend', release, { passive: false });
+      btn.addEventListener('touchcancel', release, { passive: false });
+      btn.addEventListener('mousedown', press);
+      btn.addEventListener('mouseup', release);
+      btn.addEventListener('mouseleave', release);
+    }
+
+    bindButton('btn-left', 'left');
+    bindButton('btn-right', 'right');
+    bindButton('btn-gas', 'gas');
+    bindButton('btn-brake', 'brake');
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+      if (e.key === 'ArrowUp' || e.key === 'w') keys.gas = true;
+      if (e.key === 'ArrowDown' || e.key === 's') keys.brake = true;
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+      if (e.key === 'ArrowUp' || e.key === 'w') keys.gas = false;
+      if (e.key === 'ArrowDown' || e.key === 's') keys.brake = false;
+    });
+
+    document.getElementById('reset-btn').addEventListener('click', resetCar);
+    document.getElementById('play-btn').addEventListener('click', () => {
+      document.getElementById('start-screen').style.display = 'none';
+      resetCar();
+    });
+
+    // --- 7. GAME LOOP ---
+    const speedDisplay = document.getElementById('speed-display');
+    const lapDisplay = document.getElementById('lap-display');
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      if (keys.gas) {
+        speed += accel;
+      } else if (keys.brake) {
+        speed -= accel * 1.2;
+      } else {
+        speed *= friction;
+      }
+
+      if (speed > maxSpeed) speed = maxSpeed;
+      if (speed < -maxSpeed * 0.4) speed = -maxSpeed * 0.4;
+      if (Math.abs(speed) < 0.005) speed = 0;
+
+      if (Math.abs(speed) > 0.02) {
+        const dir = speed > 0 ? 1 : -1;
+        if (keys.left) angle += turnSpeed * dir;
+        if (keys.right) angle -= turnSpeed * dir;
+      }
+
+      carGroup.rotation.y = angle;
+      carGroup.position.x -= Math.sin(angle) * speed;
+      carGroup.position.z -= Math.cos(angle) * speed;
+
+      if (carGroup.position.x > 100) passedHalfway = true;
+      if (passedHalfway && Math.abs(carGroup.position.x) < 12 && Math.abs(carGroup.position.z) < 8) {
+        lap++;
+        lapDisplay.textContent = `LAP: ${lap}`;
+        passedHalfway = false;
+      }
+
+      const camOffset = new THREE.Vector3(0, 5.5, 11);
+      camOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+      const targetCamPos = carGroup.position.clone().add(camOffset);
+      camera.position.lerp(targetCamPos, 0.15);
+      camera.lookAt(carGroup.position.x, carGroup.position.y + 1.5, carGroup.position.z);
+
+      speedDisplay.textContent = `${Math.round(Math.abs(speed) * 120)} KM/H`;
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
